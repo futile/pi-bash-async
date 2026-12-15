@@ -66,8 +66,10 @@ function instance(mod: IndexModule, mode: "tui" | "rpc" | "print", { bus = true 
 	};
 	const start = (command: string, title?: string) =>
 		tools.get("bash_async").execute("call", { action: "start", command, title }, undefined, undefined, ctx);
+	const cmdStart = (params: Record<string, unknown>) =>
+		tools.get("cmd_async").execute("call", params, undefined, undefined, ctx);
 	const completions = () => sent.filter((message) => message.customType === "bash-async-completion");
-	return { sent, emitted, statuses, widgets, listeners, emit, start, completions };
+	return { sent, emitted, statuses, widgets, listeners, emit, start, cmdStart, completions };
 }
 
 describe("/reload hand-over", () => {
@@ -196,5 +198,35 @@ describe("command display", () => {
 			}).render(120)[0];
 		expect(render(job("build", "nix build .#x"))).toBe("bash_async · build · $ nix build .#x · 5s");
 		expect(render(job(defaultJobTitle("nix build .#x"), "nix build .#x"))).toBe("bash_async · nix build .#x · 5s");
+	});
+});
+
+describe("cmd_async", () => {
+	it("runs an argv job whose free text reaches the program verbatim", async () => {
+		const pi = instance(await load(), "print", { bus: false });
+		const text = "`echo hi` $HOME \"q\" 'q' \\ *";
+		const started = await pi.cmdStart({ command: "printf", args: ["%s|", text] });
+		expect(started.details.title).toBe(`printf %s| ${text}`);
+		const piped = await pi.cmdStart({ command: "cat", stdin: "from-stdin $HOME" });
+		expect(piped.details.jobId).toBeTypeOf("string");
+		const delivered = () =>
+			pi
+				.completions()
+				.map((message) => message.content)
+				.join("\n");
+		await vi.waitFor(() => expect(delivered()).toContain(`${text}|`), { timeout: 5000 });
+		await vi.waitFor(() => expect(delivered()).toContain("from-stdin $HOME"), { timeout: 5000 });
+		await pi.emit("session_shutdown", { reason: "quit" });
+	});
+
+	it("rejects invalid argv without starting a job", async () => {
+		const pi = instance(await load(), "print", { bus: false });
+		const result = await pi.cmdStart({ command: "printf", args: [1] });
+		expect(result.details.error).toMatch(/array of strings/);
+		await pi.emit("session_shutdown", { reason: "quit" });
+	});
+
+	it("names the tool in its call row", () => {
+		expect((renderCallText("cmd_async", "t", "git status") as any).text).toBe("cmd_async: t\n$ git status");
 	});
 });

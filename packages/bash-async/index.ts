@@ -1,5 +1,7 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import { type ArgvCommandParams, buildArgvCommand } from "./argv-command.js";
 import { AsyncTaskProvider } from "./async-task-provider.js";
 import { guardQueuedDeliveries } from "./delivery-guard.js";
 import { JobManager } from "./job-manager.js";
@@ -274,6 +276,75 @@ export default function bashAsync(host: ExtensionAPI): void {
 		provider,
 		notifications,
 		onStateChange: () => live.sync?.(),
+	});
+
+	// Fork addition: the same jobs as bash_async start, from an argv array quoted by code (argv-command.ts).
+	// Registered before bash_async because upstream tests keep the last registered tool.
+	pi.registerTool({
+		name: "cmd_async",
+		label: "Cmd Async",
+		description:
+			`Start a bash_async job that runs one program with an argv array, without shell quoting: each element is one argument passed verbatim, so text may contain backticks, $, quotes and newlines. No pipes, redirects or globs; optional stdin text replaces heredocs. ` +
+			(windowMs > 0
+				? `Waits up to ${formatSyncWindow(windowMs)}: a program that finishes within it returns its final status and output inline; otherwise it keeps running in the background. `
+				: "") +
+			"Use bash_async status, output or kill with the returned job ID. Do not call sleep or poll to wait; results arrive automatically once your current response and its tool calls finish. Interactive programs are unsupported.",
+		parameters: Type.Object({
+			command: Type.String({ description: "Program name (looked up in PATH) or path." }),
+			args: Type.Optional(Type.Array(Type.String(), { description: "Arguments, one element per argument." })),
+			stdin: Type.Optional(Type.String({ description: "Text written to the program's stdin; empty when omitted." })),
+			title: Type.Optional(Type.String({ description: "Optional short job title." })),
+			cwd: Type.Optional(Type.String({ description: "Working directory." })),
+			timeout: Type.Optional(Type.Number({ description: "Timeout in seconds. Defaults to 1800; 0 disables it." })),
+		}),
+		executionMode: "parallel",
+		promptSnippet: "Run a program with argv arguments (no shell quoting) as a bash_async job.",
+		promptGuidelines: [
+			"Use cmd_async instead of bash_async start when the command's arguments carry free text (commit messages, issue bodies, notes), so backticks, $ and quotes reach the program verbatim.",
+		],
+		renderCall(args, _theme, context) {
+			const input = args as ArgvCommandParams & { title?: unknown };
+			const built = buildArgvCommand(input);
+			return renderCallText(
+				"cmd_async",
+				typeof input.title === "string" ? input.title : undefined,
+				built.ok ? built.display : undefined,
+				context?.expanded ?? false,
+			);
+		},
+		renderResult(result, { expanded }, theme) {
+			const text = renderResultText(result, expanded);
+			return new Text(text ? theme.fg("toolOutput", text) : "", 0, 0);
+		},
+		async execute(_toolCallId, args, signal, _onUpdate, context) {
+			const input = args as ArgvCommandParams & { title?: unknown; cwd?: unknown; timeout?: unknown };
+			const built = buildArgvCommand(input);
+			if (!built.ok) return result(`cmd_async: ${built.error}`, { error: built.error });
+			if (context.mode !== "tui") clearRunningJobsWidget();
+			uiContext = context;
+			const sessionId = context.sessionManager.getSessionId();
+			const outcome = await execute(
+				manager,
+				pollGuard,
+				(jobId) => {
+					notifications.acknowledge(jobId);
+					provider.discardPending(jobId);
+				},
+				{
+					action: "start",
+					command: built.command,
+					title: typeof input.title === "string" && input.title.trim() ? input.title : built.display,
+					cwd: input.cwd,
+					timeout: input.timeout,
+				},
+				context,
+				windowMs,
+				signal,
+			);
+			const details = outcome.details as { jobId?: unknown } | undefined;
+			if (typeof details?.jobId === "string") jobSessions.set(details.jobId, sessionId);
+			return outcome;
+		},
 	});
 
 	pi.registerTool({
