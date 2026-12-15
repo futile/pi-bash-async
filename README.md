@@ -5,6 +5,8 @@ extension, plus these changes:
 - The footer shows `⏳N` while N jobs run, and the job list is announced on `pi.events`
   (`pi.bash-async.v1:jobs`) for other extensions.
 - Call rows and the running-jobs widget show the command; a missing title defaults to the command.
+- A `cmd_async` tool starts the same jobs from an argv array (`command`, `args`, optional `stdin`), quoted
+  for bash by code, so free text with backticks, `$` or quotes reaches the program verbatim.
 
 Install this version instead of the npm package mentioned below:
 

@@ -20,6 +20,7 @@
 	],
 	"files": [
 		"index.ts",
+		"argv-command.ts",
 		"async-task-provider.ts",
 		"delivery-guard.ts",
 		"job-log.ts",

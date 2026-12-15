@@ -37,7 +37,9 @@ export function renderJobList(jobs: BashAsyncJob[]): string {
 // Local patch: show the command under the call row; collapsed, only its first source lines (long lines still wrap).
 const COLLAPSED_COMMAND_LINES = 3;
 export function renderCallText(action: string, title?: string, command?: string, expanded = false): Component {
-	const head = title ? `bash_async ${action}: ${title}` : `bash_async ${action}`;
+	// cmd_async (fork addition) is its own tool, not a bash_async action.
+	const name = action === "cmd_async" ? action : `bash_async ${action}`;
+	const head = title ? `${name}: ${title}` : name;
 	const lines = command?.trim() ? command.trim().split("\n") : [];
 	if (lines.length === 0) return new Text(head, 0, 0);
 	const shown = expanded ? lines : lines.slice(0, COLLAPSED_COMMAND_LINES);
